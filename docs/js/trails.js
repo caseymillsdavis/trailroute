@@ -7,7 +7,7 @@ export const CONNECTOR_MAX_M = 150; // unnamed links up to this long can join tw
 
 // a foot trail the public may use (named or not)
 function isPublic(t) {
-  return FOOT.has(t.highway) && t.informal !== "yes" &&
+  return FOOT.has(t.highway) && t.informal !== "yes" && t.area !== "yes" && !/unofficial/i.test(t.name || "") &&
     !["no", "private"].includes(t.access) && !["no", "private"].includes(t.foot);
 }
 

@@ -17,15 +17,16 @@ onto a park's GeoPDF map, either in the browser or from the command line.
   [openspace.org/maps](https://www.openspace.org/maps)). The route is drawn onto it, with
   direction arrows, mile markers and a summary card. Your file never leaves the browser.
 - **Download GPX**, or **copy a link** that reopens the exact route.
-- El Corte de Madera Creek and Russian Ridge are built in; pick one from the menu. Anywhere
-  else: pan there and press **Load trails in this view** to pull trails from OpenStreetMap.
+- El Corte de Madera Creek, Russian Ridge, Skyline Ridge, Monte Bello, Windy Hill and Purisima
+  Creek Redwoods are built in; pick one from the menu. Anywhere else: pan there and press
+  **Load trails in this view** to pull trails from OpenStreetMap.
 
 Only named, official trails are routable. Paths that OpenStreetMap tags as informal, or as
 private or closed, are left out, because many preserves prohibit off-trail use. The one
 exception is short unnamed links (up to 150 m) whose two ends are on different named trails.
 Trailheads are often mapped that way. At Skeggs Point, for example, Fir Trail reaches Tafoni
 and El Corte de Madera Creek trails only through a few meters of unnamed track at the gate.
-In built-in areas, a few longer unnamed trails that the land manager's map shows are added by
+In built-in areas, some longer unnamed trails that the land manager's map shows are added by
 hand (`VERIFIED_WAYS` in `trailroute.py`).
 
 ## Command-line tool

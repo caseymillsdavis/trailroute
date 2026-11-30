@@ -11,6 +11,14 @@ const AREAS = [
     bounds: [[37.3732, -122.34631], [37.43315, -122.2804]] },
   { id: "russian-ridge", title: "Russian Ridge (Midpen)", file: "data/russian-ridge.json",
     bounds: [[37.28779, -122.23812], [37.35287, -122.16656]], view: [[37.303, -122.233], [37.341, -122.183]] },
+  { id: "skyline-ridge", title: "Skyline Ridge (Midpen)", file: "data/skyline-ridge.json",
+    bounds: [[37.29287, -122.20579], [37.3219, -122.15715]] },
+  { id: "monte-bello", title: "Monte Bello (Midpen)", file: "data/monte-bello.json",
+    bounds: [[37.29056, -122.19515], [37.33678, -122.11327]] },
+  { id: "windy-hill", title: "Windy Hill (Midpen)", file: "data/windy-hill.json",
+    bounds: [[37.33957, -122.25382], [37.3839, -122.20534]] },
+  { id: "purisima", title: "Purisima Creek Redwoods (Midpen)", file: "data/purisima.json",
+    bounds: [[37.4029, -122.39139], [37.4569, -122.29448]] },
 ];
 const OVERPASS = [
   "https://overpass-api.de/api/interpreter",
@@ -431,7 +439,11 @@ function linkRoute() {
   return { params, points, bounds: L.latLngBounds(points) };
 }
 
-const areaCovering = (bounds) => AREAS.find((a) => L.latLngBounds(a.bounds).contains(bounds));
+// Boxes of neighboring preserves overlap: take the one centered nearest the route.
+function areaCovering(bounds) {
+  const off = (a) => L.latLngBounds(a.bounds).getCenter().distanceTo(bounds.getCenter());
+  return AREAS.filter((a) => L.latLngBounds(a.bounds).contains(bounds)).sort((a, b) => off(a) - off(b))[0];
+}
 
 async function openLink({ params: p, points: w, bounds }) {
   if (!areaCovering(bounds)) {
@@ -481,7 +493,7 @@ async function start() {
   if (link) await openLink(link);
   else map.fitBounds(area.view || area.bounds, fitPad());
   render();
-  window.trailroute = { AREAS, map, graph, state, addWaypoint, stampPdf, pdfRoute, ready: true };
+  window.trailroute = { AREAS, areaCovering, map, graph, state, addWaypoint, stampPdf, pdfRoute, ready: true };
 }
 
 start();

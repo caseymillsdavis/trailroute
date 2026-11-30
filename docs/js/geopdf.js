@@ -359,13 +359,24 @@ function drawCard(cv, route, color, box) {
   cv.o("Q");
 }
 
-// Where the summary card goes: the empty legend space on the El Corte de Madera map,
-// otherwise whichever corner of the map frame hides the fewest trails.
+// Where the summary card fits on maps whose corners hold printed notes, insets or trails,
+// by the lat/lon at the middle of the map frame. (Same list in trailroute.py.)
+const CARD_SPOTS = [
+  [37.40318, -122.31334, [1458, 428, 1844, 690]],   // El Corte de Madera Creek: below the legend
+  [37.30739, -122.18147, [690, 552, 1030, 802]],    // Skyline Ridge
+  [37.31367, -122.15420, [1490, 1080, 1830, 1330]], // Monte Bello
+  [37.36174, -122.22957, [1088, 116, 1428, 366]],   // Windy Hill
+];
+
+// The map's CARD_SPOTS entry, otherwise whichever corner of the map frame hides the fewest trails.
 function cardBox(geo, routePts, trailPts) {
   const [, , W, H] = geo.mediabox, [fx0, fy0, fx1, fy1] = geo.frame;
-  const [x, y] = geo.xy(37.403, -122.313); // middle of the El Corte de Madera Creek preserve
-  if (Math.abs(W - 1872) < 1 && Math.abs(H - 1728) < 1 && fx1 < 1458 &&
-    x > fx0 && x < fx1 && y > fy0 && y < fy1) return [1458, 428, 1844, 690];
+  if (Math.abs(W - 1872) < 1 && Math.abs(H - 1728) < 1) {
+    for (const [la, lo, box] of CARD_SPOTS) {
+      const [x, y] = geo.xy(la, lo);
+      if (Math.hypot(x - (fx0 + fx1) / 2, y - (fy0 + fy1) / 2) < 20) return box;
+    }
+  }
   const w = 340, h = 250, m = 12;
   const xs = [fx0 + m, fx1 - m - w], ys = [fy0 + m, fy1 - m - h];
   const boxes = ys.flatMap((y0) => xs.map((x0) => [x0, y0, x0 + w, y0 + h]));

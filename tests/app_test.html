@@ -132,6 +132,36 @@ try {
   check(frame.contentDocument.getElementById("area").value === "russian-ridge", "share link should select Russian Ridge");
   check(Math.abs(tr.state.route.length - want) < 5, "share link should restore the same route");
   check(!asked.some((u) => /overpass/.test(u)), "share link shouldn't download trails live");
+
+  // 7. Every built-in area: loads, has its trailheads, and the links between its trails work.
+  const area = async (id) => {
+    const a = tr.AREAS.find((x) => x.id === id), d = await (await fetch("../docs/" + a.file)).json(), g = new TrailGraph();
+    g.loadCompact(d);
+    for (const w of d.ways) check(!/unofficial/i.test(w.name), `${id}: ${w.name} shouldn't be routable`);
+    return g;
+  };
+  const mi = (g, from, to) => { // trail miles between two named trails' midpoints
+    const at = (n) => { const c = [...g.ways.values()].find((w) => w.name === n).coords; return g.nearest(c[Math.floor(c.length / 2)]); };
+    const seg = g.shortest(at(from), at(to));
+    return seg ? +(buildRoute(g, [seg]).length / MI).toFixed(2) : null;
+  };
+  out.areas = {};
+  for (const [id, lots, from, to] of [
+    ["skyline-ridge", ["Skyline Circle", "Equestrian Parking Lot"], "Ipiwa Trail", "Chestnut Trail"],
+    ["monte-bello", ["Monte Bello Parking Lot", "Upper Alpine"], "Canyon Trail", "Indian Creek Trail"],
+    ["windy-hill", ["Lower Windy Hill", "Upper Spring", "Windy Hill Picnic"], "Spring Ridge Trail", "Hamms Gulch Trail"],
+    ["purisima", ["North Ridge", "Redwood", "Purisima Creek"], "Purisima Creek Trail", "Harkins Ridge Trail"],
+  ]) {
+    const g = await area(id);
+    for (const n of lots) check(g.parking.some((p) => p.name === n), `${id}: no lot named ${n}`);
+    out.areas[id] = mi(g, from, to);
+    check(out.areas[id] > 0, `${id}: no route from ${from} to ${to}`);
+  }
+  const pick = (ll) => { const L = frame.contentWindow.L; return tr.areaCovering(L.latLngBounds([ll, ll]))?.id; };
+  for (const [ll, id] of [[[37.3095, -122.1815], "skyline-ridge"], [[37.3187, -122.15], "monte-bello"], [[37.403, -122.313], "ecdm"],
+    [[37.3197, -122.21], "russian-ridge"], [[37.36, -122.235], "windy-hill"], [[37.435, -122.35], "purisima"], [[37.25, -122.1], undefined]]) {
+    check(pick(ll) === id, `${ll} should belong to ${id}, got ${pick(ll)}`);
+  }
   out.ok = !out.fail.length;
 } catch (e) {
   out.error = String(e && e.stack || e);

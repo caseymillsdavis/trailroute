@@ -57,15 +57,55 @@ EXTRA_PLACES = {
     # Russian Ridge, 12/3/2025 map
     "Mindego": (37.308200, -122.198000),
     "Ancient Oaks": (37.314530, -122.197100),  # roadside, limited
+    # Monte Bello, 4/3/2026 map
+    "Upper Alpine": (37.321181, -122.188676),  # roadside
+    "Water Wheel (permit)": (37.303511, -122.125154),
+    # Windy Hill, 2/24/2025 map
+    "Lower Windy Hill": (37.375594, -122.223008),
+    "Willowbrook": (37.364406, -122.215244),  # roadside
+    "Windy Hill Picnic": (37.361577, -122.247111),
+    "Upper Spring": (37.367158, -122.247167),  # roadside
+    "Upper Razorback": (37.347829, -122.230554),  # roadside
+    # Purisima Creek Redwoods, 10/6/2026 map
+    "North Ridge": (37.450276, -122.338827),
+    "Redwood": (37.429445, -122.312727),  # roadside, limited
+    "Purisima Creek": (37.437583, -122.370401),  # limited
 }
 
 # Official trails that have no name in OSM (or on the ground) and don't qualify as short
-# connectors. Each was checked against the land manager's map. Keep this a list: at
-# Russian Ridge, raising CONNECTOR_MAX_M instead would let in unofficial paths nearby.
+# connectors, or that OSM tags as roads though they're closed to cars. Each was checked
+# against the land manager's map. Keep this a list: at Russian Ridge, raising
+# CONNECTOR_MAX_M instead would let in unofficial paths nearby.
 VERIFIED_WAYS = {  # OSM way id -> label
-    38903721: "Unnamed trail to gate RR02",    # Russian Ridge: Ridge Trail to Ancient Oaks
-    30061736: "Unnamed trail to gate RR02",    # ... and on to the gate on Alpine Road
-    1066007750: "Borel Hill summit path",      # Russian Ridge: loop off the Ridge Trail
+    # Russian Ridge
+    38903721: "Unnamed trail to gate RR02",  # Ridge Trail to Ancient Oaks
+    30061736: "Unnamed trail to gate RR02",  # ... and on to the gate on Alpine Road
+    38904612: "Unnamed trail to gate RR06",
+    1066007750: "Borel Hill summit path",  # loop off the Ridge Trail
+    # Skyline Ridge: the tracks around the Christmas tree farm
+    38904010: "Unnamed trail (tree farm)",
+    420146654: "Unnamed trail (tree farm)",
+    38904172: "Unnamed trail (tree farm)",
+    38904149: "Unnamed trail (tree farm)",
+    38904054: "Unnamed trail (tree farm)",
+    38903968: "Unnamed trail (tree farm)",
+    38904148: "Unnamed trail (tree farm)",
+    423050116: "Unnamed trail (tree farm)",
+    38903977: "Unnamed trail to gate SR06",
+    # Monte Bello
+    1491374420: "Unnamed trail to gate MB05",  # White Oak Trail to Upper Alpine
+    594813122: "Unnamed trail to gate MB05",
+    1053155972: "Unnamed trail to gate MB05",
+    111475474: "Unnamed trail to gate MB04",
+    38903718: "Unnamed trail to Monte Bello lot",  # Canyon Trail to the lot
+    671881697: "Unnamed trail to Monte Bello lot",
+    243742695: "Unnamed trail to Monte Bello lot",
+    243742697: "Unnamed trail to Monte Bello lot",
+    28598474: "Unnamed trail (backpack camp)",  # Black Mountain
+    38903750: "Unnamed trail (backpack camp)",
+    1469334410: "Unnamed trail (backpack camp)",
+    8966245: "Montebello Road",  # Page Mill Road end; foot=yes, gated
+    27830609: "Montebello Road",  # to gate MB09; foot=yes, motor_vehicle=no
 }
 
 # --------------------------------------------------------------------------- PDF reading
@@ -279,7 +319,7 @@ def routable_ways(elements):
     Longer unnamed paths, dead-end spurs and shortcuts back onto the same trail stay out.
     """
     ways = [w for w in elements if w["type"] == "way" and w.get("geometry")
-            and Trails.usable(w.get("tags", {}))]
+            and (w["id"] in VERIFIED_WAYS or Trails.usable(w.get("tags", {})))]
     on = {}
     for w in ways:
         name = w["tags"].get("name") or VERIFIED_WAYS.get(w["id"])
@@ -373,6 +413,7 @@ class Trails:
     @staticmethod
     def usable(t):
         return (t.get("highway") in FOOT_HIGHWAYS and t.get("informal") != "yes"
+                and t.get("area") != "yes" and "unofficial" not in t.get("name", "").lower()
                 and t.get("access") not in ("no", "private") and t.get("foot") not in ("no", "private"))
 
     def resolve(self, name):
@@ -649,14 +690,25 @@ def draw_route(cv, geo, route, color):
     cv.o("Q")
 
 
+# Where the summary card fits on maps whose corners hold printed notes, insets or trails,
+# by the lat/lon at the middle of the map frame. (Same list in docs/js/geopdf.js.)
+CARD_SPOTS = [
+    (37.40318, -122.31334, (1458, 428, 1844, 690)),   # El Corte de Madera Creek: below the legend
+    (37.30739, -122.18147, (690, 552, 1030, 802)),    # Skyline Ridge
+    (37.31367, -122.15420, (1490, 1080, 1830, 1330)),  # Monte Bello
+    (37.36174, -122.22957, (1088, 116, 1428, 366)),   # Windy Hill
+]
+
+
 def card_box(geo, route_pts, trail_pts):
-    """Where the summary card goes: the empty legend space on the El Corte de Madera map,
-    otherwise whichever corner of the map frame hides the fewest trails."""
+    """The map's CARD_SPOTS entry, otherwise whichever corner of the map frame hides the
+    fewest trails."""
     W, H = geo.mediabox[2:]
     fx0, fy0, fx1, fy1 = geo.frame
-    x, y = geo.xy(37.403, -122.313)  # middle of the El Corte de Madera Creek preserve
-    if abs(W - 1872) < 1 and abs(H - 1728) < 1 and fx1 < 1458 and fx0 < x < fx1 and fy0 < y < fy1:
-        return 1458, 428, 1844, 690
+    for la, lo, box in CARD_SPOTS:
+        x, y = geo.xy(la, lo)
+        if abs(W - 1872) < 1 and abs(H - 1728) < 1 and math.hypot(x - (fx0 + fx1) / 2, y - (fy0 + fy1) / 2) < 20:
+            return box
     w, h, m = 340, 250, 12
     boxes = [(x0, y0, x0 + w, y0 + h) for y0 in (fy0 + m, fy1 - m - h) for x0 in (fx0 + m, fx1 - m - w)]
     route_xy, trail_xy = ([geo.xy(*p) for p in pts] for pts in (route_pts, trail_pts))
