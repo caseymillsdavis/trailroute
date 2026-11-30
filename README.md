@@ -17,14 +17,16 @@ onto a park's GeoPDF map, either in the browser or from the command line.
   [openspace.org/maps](https://www.openspace.org/maps)). The route is drawn onto it, with
   direction arrows, mile markers and a summary card. Your file never leaves the browser.
 - **Download GPX**, or **copy a link** that reopens the exact route.
-- El Corte de Madera Creek comes preloaded. Anywhere else: pan there and press
-  **Load trails in this view** to pull trails from OpenStreetMap.
+- El Corte de Madera Creek and Russian Ridge are built in; pick one from the menu. Anywhere
+  else: pan there and press **Load trails in this view** to pull trails from OpenStreetMap.
 
 Only named, official trails are routable. Paths that OpenStreetMap tags as informal, or as
 private or closed, are left out, because many preserves prohibit off-trail use. The one
 exception is short unnamed links (up to 150 m) whose two ends are on different named trails.
 Trailheads are often mapped that way. At Skeggs Point, for example, Fir Trail reaches Tafoni
 and El Corte de Madera Creek trails only through a few meters of unnamed track at the gate.
+In built-in areas, a few longer unnamed trails that the land manager's map shows are added by
+hand (`VERIFIED_WAYS` in `trailroute.py`).
 
 ## Command-line tool
 
@@ -81,7 +83,17 @@ Two headless-Chrome tests; the comment at the top of each file shows how to run 
   trailhead, trail hover once a route is drawn, and reopening a share link.
 
 `tools/export_web_data.py` turns an Overpass download into the compact trail file the web app
-ships with (`docs/data/`).
+ships with (`docs/data/`). To build in another preserve:
+
+1. Run `trailroute.py MAP.pdf --list-trails`. It downloads the trails for that map's area to
+   `~/.cache/trailroute/MAP.osm.json`.
+2. Check them against the map with `--debug-trails`. Add official trails that have no name in
+   OpenStreetMap to `VERIFIED_WAYS`, and unnamed lots to `EXTRA_PLACES`.
+3. Export it, then add it to `AREAS` in `docs/js/app.js`.
+
+   ```sh
+   python3 tools/export_web_data.py ~/.cache/trailroute/MAP.osm.json "Name" docs/data/name.json
+   ```
 
 ## Credits
 

@@ -3,8 +3,14 @@ import { elevations, climb } from "./elevation.js";
 import { stampPdf } from "./geopdf.js";
 
 const MI = 1609.344, FT = 0.3048, COLOR = "#d81b7a";
+// bounds: the box that was downloaded (the map's extent + 0.004°), so a share link opens
+// the right area. Not the file's "bounds": long trails stick out past the box, and other
+// trails out there aren't in the file. view: where to zoom, if not to all of it.
 const AREAS = [
-  { id: "ecdm", title: "El Corte de Madera Creek (Midpen)", file: "data/ecdm.json" },
+  { id: "ecdm", title: "El Corte de Madera Creek (Midpen)", file: "data/ecdm.json",
+    bounds: [[37.3732, -122.34631], [37.43315, -122.2804]] },
+  { id: "russian-ridge", title: "Russian Ridge (Midpen)", file: "data/russian-ridge.json",
+    bounds: [[37.28779, -122.23812], [37.35287, -122.16656]], view: [[37.303, -122.233], [37.341, -122.183]] },
 ];
 const OVERPASS = [
   "https://overpass-api.de/api/interpreter",
@@ -15,7 +21,7 @@ const $ = (id) => document.getElementById(id);
 const graph = new TrailGraph();
 const segCache = new Map();
 const state = { waypoints: [], route: null, name: "", startPlace: null, elev: null, elevPromise: null };
-let areaBounds = null, elevToken = 0;
+let elevToken = 0;
 
 // ------------------------------------------------------------------ map
 
@@ -85,7 +91,6 @@ async function loadArea(area) {
   if (!res.ok) throw new Error("couldn't load " + area.file);
   const data = await res.json();
   graph.loadCompact(data);
-  areaBounds = L.latLngBounds([data.bounds.slice(0, 2), data.bounds.slice(2, 4)]);
   segCache.clear();
   drawData();
 }
@@ -395,7 +400,8 @@ $("pdf").addEventListener("change", async (ev) => {
   label.classList.add("busy");
   try {
     if (state.elevPromise) await state.elevPromise;
-    const out = await stampPdf(new Uint8Array(await file.arrayBuffer()), pdfRoute(), { color: COLOR, card: $("card").checked });
+    const out = await stampPdf(new Uint8Array(await file.arrayBuffer()), pdfRoute(),
+      { color: COLOR, card: $("card").checked, trailPts: [...graph.ll.values()] });
     download(new Blob([out], { type: "application/pdf" }), `${file.name.replace(/\.pdf$/i, "")} - ${slug(routeName())}.pdf`);
     toast("Done. The route is on its own layer in the PDF.");
   } catch (err) {
@@ -417,12 +423,18 @@ function writeHash() {
   history.replaceState(null, "", "#" + p.toString());
 }
 
-async function readHash() {
-  const p = new URLSearchParams(location.hash.slice(1));
-  const w = (p.get("w") || "").split(";").filter(Boolean).map((s) => s.split(",").map(Number));
-  if (!w.length || w.some((q) => q.length !== 2 || q.some(isNaN))) return false;
-  const bounds = L.latLngBounds(w);
-  if (!areaBounds || !areaBounds.pad(0.05).contains(bounds)) {
+// The route in the page's link, if any: {params, points, bounds}
+function linkRoute() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  const points = (params.get("w") || "").split(";").filter(Boolean).map((s) => s.split(",").map(Number));
+  if (!points.length || points.some((q) => q.length !== 2 || q.some(isNaN))) return null;
+  return { params, points, bounds: L.latLngBounds(points) };
+}
+
+const areaCovering = (bounds) => AREAS.find((a) => L.latLngBounds(a.bounds).contains(bounds));
+
+async function openLink({ params: p, points: w, bounds }) {
+  if (!areaCovering(bounds)) {
     try { await loadOverpass(bounds.pad(0.25)); } catch (err) { toast("Couldn't load trails for this link: " + err.message); }
   }
   state.name = p.get("n") || "";
@@ -434,7 +446,6 @@ async function readHash() {
   state.startPlace = p.get("s");
   update();
   if (state.route) map.fitBounds(L.latLngBounds(state.route.pts), fitPad());
-  return true;
 }
 
 // ------------------------------------------------------------------ misc
@@ -461,14 +472,16 @@ async function start() {
   sel.addEventListener("change", async () => {
     const a = AREAS.find((x) => x.id === sel.value);
     if (!a) return toast("Pan and zoom to a park, then press “Load trails in this view”.");
-    await loadArea(a);
-    map.fitBounds(areaBounds, fitPad());
+    try { await loadArea(a); } catch (err) { return toast(err.message); }
+    map.fitBounds(a.view || a.bounds, fitPad());
   });
-  try { await loadArea(AREAS[0]); } catch (err) { toast(err.message); }
-  const fromLink = await readHash();
-  if (!fromLink && areaBounds) map.fitBounds(areaBounds, fitPad());
+  const link = linkRoute(), area = (link && areaCovering(link.bounds)) || AREAS[0];
+  sel.value = area.id;
+  try { await loadArea(area); } catch (err) { toast(err.message); }
+  if (link) await openLink(link);
+  else map.fitBounds(area.view || area.bounds, fitPad());
   render();
-  window.trailroute = { map, graph, state, addWaypoint, stampPdf, pdfRoute, ready: true };
+  window.trailroute = { AREAS, map, graph, state, addWaypoint, stampPdf, pdfRoute, ready: true };
 }
 
 start();

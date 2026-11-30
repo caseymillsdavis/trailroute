@@ -92,7 +92,8 @@ export class TrailGraph {
   }
 
   addParking(name, lat, lon) {
-    if (this.parking.some((p) => hav([p.lat, p.lon], [lat, lon]) < 40)) return;
+    const near = this.parking.find((p) => hav([p.lat, p.lon], [lat, lon]) < 40);
+    if (near) { if (name && near.name === "Parking") near.name = name; return; }
     this.parking.push({ name: name || "Parking", lat, lon });
   }
 

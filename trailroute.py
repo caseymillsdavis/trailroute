@@ -2,7 +2,7 @@
 """
 trailroute.py - draw a planned hiking route on a georeferenced park map (GeoPDF).
 
-Built for the Midpen preserve maps (ArcGIS Pro GeoPDF exports), standard library only.
+Built for the Midpen preserve maps (ArcGIS Pro and ArcMap GeoPDF exports), standard library only.
 
     python3 trailroute.py MAP.pdf ROUTE.json [-o OUT.pdf] [--gpx OUT.gpx] [--png OUT.png]
 
@@ -45,14 +45,27 @@ UA = "trailroute/0.1 (https://github.com/caseymillsdavis/trailroute)"
 OVERPASS_URLS = ["https://overpass-api.de/api/interpreter",
                  "https://overpass.kumi.systems/api/interpreter"]
 
-# Named places that OSM doesn't name, as (lat, lon). Matched to the parking icons
-# on the 5/19/2026 El Corte de Madera Creek map; add your own as needed.
-# ("Skeggs Point Parking" comes from OSM itself.)
+# Named places that OSM doesn't name, as (lat, lon). Matched to the parking icons on
+# the Midpen maps; add your own as needed. Only those inside the loaded trail data's
+# area are used. ("Skeggs Point Parking" and Russian Ridge's main lot come from OSM itself.)
 EXTRA_PLACES = {
+    # El Corte de Madera Creek, 5/19/2026 map
     "Methuselah": (37.405982, -122.304365),
     "Gordon Mill": (37.401022, -122.297898),
     "El Corte de Madera": (37.399520, -122.295083),  # Bear Gulch Rd lot, equestrian parking
     "Star Hill": (37.401576, -122.336343),
+    # Russian Ridge, 12/3/2025 map
+    "Mindego": (37.308200, -122.198000),
+    "Ancient Oaks": (37.314530, -122.197100),  # roadside, limited
+}
+
+# Official trails that have no name in OSM (or on the ground) and don't qualify as short
+# connectors. Each was checked against the land manager's map. Keep this a list: at
+# Russian Ridge, raising CONNECTOR_MAX_M instead would let in unofficial paths nearby.
+VERIFIED_WAYS = {  # OSM way id -> label
+    38903721: "Unnamed trail to gate RR02",    # Russian Ridge: Ridge Trail to Ancient Oaks
+    30061736: "Unnamed trail to gate RR02",    # ... and on to the gate on Alpine Road
+    1066007750: "Borel Hill summit path",      # Russian Ridge: loop off the Ridge Trail
 }
 
 # --------------------------------------------------------------------------- PDF reading
@@ -61,7 +74,7 @@ OBJ_RE = re.compile(rb"(\d+)\s+(\d+)\s+obj\b")
 
 
 class PDF:
-    """Minimal object reader: enough for single-page ArcGIS exports."""
+    """Minimal object reader: enough for single-page ArcGIS and ArcMap exports."""
 
     def __init__(self, path):
         self.path = path
@@ -152,6 +165,40 @@ def solve3(A, b):
     return [M[i][3] / M[i][i] for i in range(3)]
 
 
+def pdf_nums(text, key):
+    return [float(v) for v in re.search(key + rb"\s*\[([^\]]+)\]", text).group(1).split()]
+
+
+def viewport(pdf, page_head):
+    """The page's largest georeferenced viewport dictionary, or None.
+
+    ArcGIS Pro writes everything inline; ArcMap puts /Measure and /GCS in objects of
+    their own, so pull those in first. Maps with insets have several viewports.
+    """
+    if b"/VP" not in page_head:
+        return None
+    vp = page_head[page_head.find(b"/VP"):]
+    for _ in range(4):  # /VP -> /Measure -> /GCS
+        vp = re.sub(rb"/(VP|Measure|GCS)\s+(\d+)\s+0\s+R",
+                    lambda m: b"/" + m.group(1) + b" " + pdf.objs[int(m.group(2))][0], vp)
+    found, depth, start = [], 0, 0
+    for m in re.finditer(rb"<<|>>", vp):
+        if m.group() == b"<<":
+            if depth == 0:
+                start = m.start()
+            depth += 1
+        else:
+            depth -= 1
+            if depth < 0:  # end of the page dictionary
+                break
+            if depth == 0:
+                d = vp[start:m.end()]
+                if b"/GPTS" in d and b"/BBox" in d:
+                    x0, y0, x1, y1 = pdf_nums(d, rb"/BBox")
+                    found.append((abs((x1 - x0) * (y1 - y0)), d))
+    return max(found)[1] if found else None
+
+
 class Georef:
     def __init__(self, pdf):
         pages = pdf.find(rb"/Type\s*/Page\b")
@@ -161,14 +208,15 @@ class Georef:
         head = pdf.objs[self.page][0]
         mb = re.search(rb"/MediaBox\s*\[([^\]]+)\]", head)
         self.mediabox = [float(v) for v in mb.group(1).split()]
-        if b"/VP" not in head or b"/GPTS" not in head:
+        vp = viewport(pdf, head)
+        if vp is None:
             sys.exit("This PDF has no /VP + /GPTS georeferencing (not a GeoPDF).")
-        vp = head[head.find(b"/VP"):]
-        num = lambda key: [float(v) for v in re.search(key + rb"\s*\[([^\]]+)\]", vp).group(1).split()]
-        bx0, by0, bx1, by1 = num(rb"/BBox")
+        num = lambda key: pdf_nums(vp, key)
+        bx0, by0, bx1, by1 = num(rb"/BBox")  # LPTS are relative to this, even if it's upside down
         g, l = num(rb"/GPTS"), num(rb"/LPTS")
         wkt = re.search(rb"/WKT\s*\((.*?)\)\s*>>", vp, re.S)
-        wkt = wkt.group(1).decode("latin-1") if wkt else ""
+        # a backslash at a line end continues a PDF string: ArcMap wraps the WKT that way
+        wkt = re.sub(rb"\\(\r\n|\r|\n)", b"", wkt.group(1)).decode("latin-1") if wkt else ""
         if "Lambert_Conformal_Conic" in wkt and "Standard_Parallel_2" in wkt:
             self.proj = lcc(wkt)
         else:  # small-area fallback: local equirectangular
@@ -190,7 +238,7 @@ class Georef:
         self.ax, self.ay = solve3(AtA, Atx), solve3(AtA, Aty)
         self.residual = max(math.hypot(*(a - b for a, b in zip(self._aff(E, N), d)))
                             for (E, N), d in zip(src, dst))
-        self.frame = (bx0, by0, bx1, by1)
+        self.frame = (min(bx0, bx1), min(by0, by1), max(bx0, bx1), max(by0, by1))
         lats, lons = g[0::2], g[1::2]
         self.bounds = (min(lats), min(lons), max(lats), max(lons))
 
@@ -223,8 +271,8 @@ CONNECTOR_MAX_M = 150  # unnamed links up to this long can join two named trails
 
 
 def routable_ways(elements):
-    """Yield (way, name) for each named official trail, then (way, "") for each
-    short unnamed connector whose two ends are on different named trails.
+    """Yield (way, name) for each named official trail (or VERIFIED_WAYS entry), then
+    (way, "") for each short unnamed connector whose two ends are on different named trails.
 
     Trailheads are often mapped that way: at Skeggs Point, Fir Trail reaches
     Tafoni / El Corte de Madera Creek only through an unnamed bit of track by the gate.
@@ -234,18 +282,27 @@ def routable_ways(elements):
             and Trails.usable(w.get("tags", {}))]
     on = {}
     for w in ways:
-        name = w["tags"].get("name")
+        name = w["tags"].get("name") or VERIFIED_WAYS.get(w["id"])
         if name:
             yield w, name
             for n in w["nodes"]:
                 on.setdefault(n, set()).update(norm(x) for x in name.split(";"))
     for w in ways:
-        if w["tags"].get("name"):
+        if w["tags"].get("name") or w["id"] in VERIFIED_WAYS:
             continue
         a, b = on.get(w["nodes"][0]), on.get(w["nodes"][-1])
         g = [(p["lat"], p["lon"]) for p in w["geometry"]]
         if a and b and not (a & b) and sum(hav(p, q) for p, q in zip(g, g[1:])) <= CONNECTOR_MAX_M:
             yield w, ""
+
+
+def extra_places(points):
+    """The EXTRA_PLACES that fall inside the box around these (lat, lon) points."""
+    points = list(points)
+    if not points:
+        return {}
+    (s, w), (n, e) = map(min, zip(*points)), map(max, zip(*points))
+    return {k: (la, lo) for k, (la, lo) in EXTRA_PLACES.items() if s <= la <= n and w <= lo <= e}
 
 
 def fetch_osm(bounds, path):
@@ -311,7 +368,7 @@ class Trails:
                 d = hav(self.ll[a], self.ll[b])
                 self.adj.setdefault(a, []).append((b, names, d))
                 self.adj.setdefault(b, []).append((a, names, d))
-        self.places.update(EXTRA_PLACES)
+        self.places.update(extra_places(self.ll.values()))
 
     @staticmethod
     def usable(t):
@@ -592,6 +649,25 @@ def draw_route(cv, geo, route, color):
     cv.o("Q")
 
 
+def card_box(geo, route_pts, trail_pts):
+    """Where the summary card goes: the empty legend space on the El Corte de Madera map,
+    otherwise whichever corner of the map frame hides the fewest trails."""
+    W, H = geo.mediabox[2:]
+    fx0, fy0, fx1, fy1 = geo.frame
+    x, y = geo.xy(37.403, -122.313)  # middle of the El Corte de Madera Creek preserve
+    if abs(W - 1872) < 1 and abs(H - 1728) < 1 and fx1 < 1458 and fx0 < x < fx1 and fy0 < y < fy1:
+        return 1458, 428, 1844, 690
+    w, h, m = 340, 250, 12
+    boxes = [(x0, y0, x0 + w, y0 + h) for y0 in (fy0 + m, fy1 - m - h) for x0 in (fx0 + m, fx1 - m - w)]
+    route_xy, trail_xy = ([geo.xy(*p) for p in pts] for pts in (route_pts, trail_pts))
+
+    def hidden(b):
+        n = [sum(b[0] - m < x < b[2] + m and b[1] - m < y < b[3] + m for x, y in xy)
+             for xy in (route_xy, trail_xy)]
+        return n[0] * 1000 + n[1]
+    return min(boxes, key=hidden)
+
+
 def draw_card(cv, route, color, box):
     """Summary card: title, totals, per-leg table, elevation profile."""
     x0, y0, x1, y1 = box
@@ -756,7 +832,7 @@ def write_overlay(pdf, geo, content, gstates, layer_name, out_path):
         res = re.sub(rb"/XObject\s+\d+\s+0\s+R", b"/XObject << /TrailRoute %d 0 R %s>>" % (n_form, inner), res)
     else:
         res = res[:2] + b"/XObject << /TrailRoute %d 0 R >> " % n_form + res[2:]
-    cm = re.search(rb"/Contents\s+(\d+\s+0\s+R|\[[^\]]*\])", page_head)
+    cm = re.search(rb"/Contents\s*(\d+\s+0\s+R|\[[^\]]*\])", page_head)
     old = cm.group(1)
     old = old[1:-1] if old.startswith(b"[") else old
     new_page = page_head[:cm.start()] + b"/Contents [" + old + b" %d 0 R]" % n_cont + page_head[cm.end():]
@@ -928,7 +1004,7 @@ def build(args):
     color = rgb(spec.get("color", args.color))
     cv = Canvas()
     draw_route(cv, geo, route, color)
-    draw_card(cv, route, color, tuple(args.card))
+    draw_card(cv, route, color, tuple(args.card or card_box(geo, path.pts, trails.ll.values())))
     out = args.output or os.path.join(out_dir, stem + " - " + re.sub(r"[^\w\- ]", "", route["name"]) + ".pdf")
     write_overlay(pdf, geo, "\n".join(cv.ops) + "\n", cv.gstates, "Planned route: " + route["name"], out)
     print("Wrote %s" % out)
@@ -963,8 +1039,8 @@ def main():
     ap.add_argument("--refresh-osm", action="store_true", help="re-download trail data")
     ap.add_argument("--no-elevation", action="store_true")
     ap.add_argument("--color", default="#D81B7A", help="route color (default magenta)")
-    ap.add_argument("--card", type=float, nargs=4, default=[1458, 428, 1844, 690],
-                    metavar=("X0", "Y0", "X1", "Y1"), help="summary card box in PDF points")
+    ap.add_argument("--card", type=float, nargs=4, metavar=("X0", "Y0", "X1", "Y1"),
+                    help="summary card box in PDF points (default: picked to stay off the trails)")
     ap.add_argument("--list-trails", action="store_true", help="list trail and place names")
     ap.add_argument("--debug-trails", action="store_true",
                     help="draw every usable OSM trail, to check alignment with the map")

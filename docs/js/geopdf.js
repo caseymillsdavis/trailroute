@@ -101,18 +101,45 @@ function solve3(A, b) {
   return [0, 1, 2].map((i) => M[i][3] / M[i][i]);
 }
 
+const pdfNums = (text, key) => new RegExp(key + "\\s*\\[([^\\]]+)\\]").exec(text)[1].trim().split(/\s+/).map(Number);
+
+// The page's largest georeferenced viewport dictionary, or null. ArcGIS Pro writes
+// everything inline; ArcMap puts /Measure and /GCS in objects of their own, so pull
+// those in first. Maps with insets have several viewports.
+function viewport(pdf, pageHead) {
+  const at = pageHead.indexOf("/VP");
+  if (at < 0) return null;
+  let vp = pageHead.slice(at);
+  for (let i = 0; i < 4; i++) { // /VP -> /Measure -> /GCS
+    vp = vp.replace(/\/(VP|Measure|GCS)\s+(\d+)\s+0\s+R/g, (_, k, n) => `/${k} ${pdf.objs.get(+n).head}`);
+  }
+  let best = null, area = -1, depth = 0, start = 0;
+  for (const m of vp.matchAll(/<<|>>/g)) {
+    if (m[0] === "<<") { if (depth++ === 0) start = m.index; continue; }
+    if (--depth < 0) break; // end of the page dictionary
+    if (depth > 0) continue;
+    const d = vp.slice(start, m.index + 2);
+    if (!d.includes("/GPTS") || !d.includes("/BBox")) continue;
+    const [x0, y0, x1, y1] = pdfNums(d, "/BBox"), a = Math.abs((x1 - x0) * (y1 - y0));
+    if (a > area) { area = a; best = d; }
+  }
+  return best;
+}
+
 export function georef(pdf) {
   const page = [...pdf.objs].find(([, o]) => /\/Type\s*\/Page(?![a-zA-Z])/.test(o.head));
   if (!page) throw new Error("No page found in this PDF.");
   const head = page[1].head;
-  if (!/\/VP/.test(head) || !/\/GPTS/.test(head)) {
+  const vp = viewport(pdf, head);
+  if (!vp) {
     throw new Error("This PDF isn't a GeoPDF (no georeferencing found). Midpen's preserve maps are GeoPDFs.");
   }
-  const vp = head.slice(head.indexOf("/VP"));
-  const nums = (k) => new RegExp(k + "\\s*\\[([^\\]]+)\\]").exec(vp)[1].trim().split(/\s+/).map(Number);
+  const nums = (k) => pdfNums(vp, k);
+  // LPTS are relative to the BBox, even if it's upside down
   const [bx0, by0, bx1, by1] = nums("/BBox"), g = nums("/GPTS"), l = nums("/LPTS");
   const mb = /\/MediaBox\s*\[([^\]]+)\]/.exec(head)[1].trim().split(/\s+/).map(Number);
-  const wm = /\/WKT\s*\(([\s\S]*?)\)\s*>>/.exec(vp), wkt = wm ? wm[1] : "";
+  // a backslash at a line end continues a PDF string: ArcMap wraps the WKT that way
+  const wm = /\/WKT\s*\(([\s\S]*?)\)\s*>>/.exec(vp), wkt = wm ? wm[1].replace(/\\(\r\n|\r|\n)/g, "") : "";
   let proj;
   if (/Lambert_Conformal_Conic/.test(wkt) && /Standard_Parallel_2/.test(wkt)) proj = lcc(wkt);
   else {
@@ -130,7 +157,8 @@ export function georef(pdf) {
   }
   const ax = solve3(AtA, Atx), ay = solve3(AtA, Aty);
   return {
-    pageNum: page[0], pageHead: head, mediabox: mb, frame: [bx0, by0, bx1, by1],
+    pageNum: page[0], pageHead: head, mediabox: mb,
+    frame: [Math.min(bx0, bx1), Math.min(by0, by1), Math.max(bx0, bx1), Math.max(by0, by1)],
     xy(lat, lon) { const [E, N] = proj(lat, lon); return [ax[0] * E + ax[1] * N + ax[2], ay[0] * E + ay[1] * N + ay[2]]; },
   };
 }
@@ -331,13 +359,20 @@ function drawCard(cv, route, color, box) {
   cv.o("Q");
 }
 
-// Where the summary card goes: the empty legend space on Midpen's 26x24" maps,
-// otherwise the top-left corner of the map frame.
-function cardBox(geo) {
-  const [, , W, H] = geo.mediabox;
-  if (Math.abs(W - 1872) < 1 && Math.abs(H - 1728) < 1) return [1458, 428, 1844, 690];
-  const [fx0, , , fy1] = geo.frame;
-  return [fx0 + 12, fy1 - 12 - 250, fx0 + 12 + 340, fy1 - 12];
+// Where the summary card goes: the empty legend space on the El Corte de Madera map,
+// otherwise whichever corner of the map frame hides the fewest trails.
+function cardBox(geo, routePts, trailPts) {
+  const [, , W, H] = geo.mediabox, [fx0, fy0, fx1, fy1] = geo.frame;
+  const [x, y] = geo.xy(37.403, -122.313); // middle of the El Corte de Madera Creek preserve
+  if (Math.abs(W - 1872) < 1 && Math.abs(H - 1728) < 1 && fx1 < 1458 &&
+    x > fx0 && x < fx1 && y > fy0 && y < fy1) return [1458, 428, 1844, 690];
+  const w = 340, h = 250, m = 12;
+  const xs = [fx0 + m, fx1 - m - w], ys = [fy0 + m, fy1 - m - h];
+  const boxes = ys.flatMap((y0) => xs.map((x0) => [x0, y0, x0 + w, y0 + h]));
+  const route = routePts.map((p) => geo.xy(...p)), trails = trailPts.map((p) => geo.xy(...p));
+  const count = (pts, b) => pts.filter(([px, py]) => px > b[0] - m && px < b[2] + m && py > b[1] - m && py < b[3] + m).length;
+  const hidden = (b) => 1000 * count(route, b) + count(trails, b);
+  return boxes.map((b) => [hidden(b), b]).reduce((a, b) => (b[0] < a[0] ? b : a))[1];
 }
 
 // ---------------------------------------------------------------- writing
@@ -388,7 +423,7 @@ async function writeOverlay(pdf, geo, content, gstates, layerName) {
     const inner = pdf.objs.get(+/\/XObject\s+(\d+)\s+0\s+R/.exec(res)[1]).head.trim().slice(2, -2);
     res = res.replace(/\/XObject\s+\d+\s+0\s+R/, `/XObject << /TrailRoute ${nForm} 0 R ${inner}>>`);
   } else res = `<< /XObject << /TrailRoute ${nForm} 0 R >> ` + res.trim().slice(2);
-  const cm = /\/Contents\s+(\d+\s+0\s+R|\[[^\]]*\])/.exec(ph);
+  const cm = /\/Contents\s*(\d+\s+0\s+R|\[[^\]]*\])/.exec(ph);
   const old = cm[1].startsWith("[") ? cm[1].slice(1, -1) : cm[1];
   let newPage = ph.slice(0, cm.index) + `/Contents [${old} ${nCont} 0 R]` + ph.slice(cm.index + cm[0].length);
   newPage = resRef ? newPage.replace(resRef[0], "/Resources " + res) : newPage.replace(inlineRes, res);
@@ -449,7 +484,8 @@ async function writeOverlay(pdf, geo, content, gstates, layerName) {
 
 // route: {name, pts:[[lat,lon]], cum:[m], length, legs:[{name, m, start, junction, upFt, downFt}],
 //         elevD, elevFt, gainFt, lossFt, startName, endName}
-export async function stampPdf(bytes, route, { color = "#D81B7A", card = true } = {}) {
+// trailPts: [[lat,lon]] the summary card should avoid covering
+export async function stampPdf(bytes, route, { color = "#D81B7A", card = true, trailPts = [] } = {}) {
   const pdf = await readPdf(bytes);
   const geo = georef(pdf);
   const [fx0, fy0, fx1, fy1] = geo.frame;
@@ -457,6 +493,6 @@ export async function stampPdf(bytes, route, { color = "#D81B7A", card = true } 
   if (inside.length < route.pts.length * 0.5) throw new Error("This route isn't on this map. Pick the map for the park you're routing in.");
   const cv = new Canvas(), c = rgb(color);
   drawRoute(cv, geo, route, c);
-  if (card) drawCard(cv, route, c, cardBox(geo));
+  if (card) drawCard(cv, route, c, cardBox(geo, route.pts, trailPts));
   return writeOverlay(pdf, geo, cv.ops.join("\n") + "\n", cv.gstates, "Planned route: " + route.name);
 }

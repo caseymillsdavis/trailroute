@@ -39,7 +39,7 @@ def main():
         lons += [c[1] for c in coords]
         ways.append({"id": w["id"], "name": name, "n": w["nodes"], "c": coords})
     named = {p["name"] for p in parking if p["name"]}
-    for name, (la, lo) in trailroute.EXTRA_PLACES.items():
+    for name, (la, lo) in trailroute.extra_places(zip(lats, lons)).items():
         if name not in named:
             parking.append({"name": name, "lat": la, "lon": lo})
     out = {"title": title,

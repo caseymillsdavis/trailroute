@@ -98,6 +98,40 @@ try {
   tr = await openApp("#n=Deep+south+loop&s=Skeggs+Point+Parking&w=37.41111%2C-122.30671%3B37.40528%2C-122.32114%3B37.40447%2C-122.32291%3B37.40824%2C-122.32712%3B37.40530%2C-122.33253%3B37.39775%2C-122.33385%3B37.39370%2C-122.33010%3B37.38695%2C-122.32788%3B37.38405%2C-122.32443%3B37.38792%2C-122.32064%3B37.39757%2C-122.31025%3B37.40595%2C-122.30459%3B37.41111%2C-122.30671");
   out.deepLoop = { miles: +(tr.state.route.length / MI).toFixed(2), legs: legsOf(tr) };
   check(Math.abs(tr.state.route.length / MI - 10.96) < 0.05 && tr.state.route.legs.length === 12, "deep loop changed");
+
+  // 4. Russian Ridge: pick it from the menu, route from the main lot to Mindego Hill.
+  tr = await openApp();
+  check(frame.contentDocument.getElementById("area").value === "ecdm", "should open on El Corte de Madera");
+  check(tr.graph.parking.some((p) => p.name === "Methuselah"), "Methuselah lot should keep its name");
+  const menu = frame.contentDocument.getElementById("area");
+  menu.value = "russian-ridge";
+  menu.dispatchEvent(new frame.contentWindow.Event("change"));
+  for (let i = 0; i < 100 && !tr.graph.parking.some((p) => p.name === "Mindego"); i++) await sleep(50);
+  await settle(tr.map);
+  check(tr.map.getBounds().contains([37.3197, -122.1998]), "picking Russian Ridge should move the map there");
+  const lot = tr.graph.parking.find((p) => p.name === "Russian Ridge Open Space Parking");
+  tr.addWaypoint([lot.lat, lot.lon], { place: lot.name, meters: 400 });
+  const hill = [...tr.graph.ways.values()].find((w) => w.name === "Mindego Hill Trail").coords;
+  tr.addWaypoint(null, { node: tr.graph.nearest(hill[Math.floor(hill.length / 2)]) });
+  out.mindego = { miles: +(tr.state.route.length / MI).toFixed(2), legs: legsOf(tr) };
+  check(tr.state.route.legs.some((l) => l.name === "Ridge Trail"), "Mindego route should use the Ridge Trail");
+
+  // 5. The unnamed Ridge Trail - Ancient Oaks link on Midpen's map is routable; the two
+  //    unofficial paths beside it (141456938, 141456954) are not.
+  const { graph: rg } = tr;
+  check(rg.ways.has(38903721) && rg.ways.has(30061736), "verified unnamed trails should be in the file");
+  check(!rg.ways.has(141456938) && !rg.ways.has(141456954), "unofficial paths should stay out");
+  const ids = (id) => rg.nearest(rg.ways.get(id).coords[0], 5);
+  const link = rg.shortest(ids(30061736), ids(38903721));
+  out.oaksLink = link && buildRoute(rg, [link]).legs.map((l) => `${l.name} ${(l.m / MI).toFixed(2)}`);
+
+  // 6. A Russian Ridge share link opens that area, without needing a live download.
+  const hash = frame.contentWindow.location.hash, want = tr.state.route.length;
+  tr = await openApp(hash);
+  const asked = frame.contentWindow.performance.getEntriesByType("resource").map((r) => r.name);
+  check(frame.contentDocument.getElementById("area").value === "russian-ridge", "share link should select Russian Ridge");
+  check(Math.abs(tr.state.route.length - want) < 5, "share link should restore the same route");
+  check(!asked.some((u) => /overpass/.test(u)), "share link shouldn't download trails live");
   out.ok = !out.fail.length;
 } catch (e) {
   out.error = String(e && e.stack || e);
